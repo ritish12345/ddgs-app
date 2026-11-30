@@ -86,6 +86,11 @@ Object.keys(B.screens).forEach(k => (B.screens[k].trucks || []).forEach(t => { [
 // Transporter names with an advance (25-11-2026): roles without money get the names only (advNames).
 EXPECTED.push('advNames (transporter names with an advance) sent to roles without money');
 Object.keys(B.screens).forEach(k => { delete B.screens[k].advNames; });
+// Shree Ram orders (30-11-2026): APP_TRUCKS "Purchase Rate (this vehicle)" (blank here) and setting openOrderParties.
+EXPECTED.push('Shree Ram orders: new APP_TRUCKS column Purchase Rate (this vehicle) (blank here), new setting openOrderParties');
+if (B.tabs.APP_TRUCKS) { const bi = B.tabs.APP_TRUCKS[0].indexOf('Purchase Rate (this vehicle)'); if (bi >= 0) B.tabs.APP_TRUCKS = B.tabs.APP_TRUCKS.map(r => r.filter((x, i) => i !== bi)); }
+if (B.tabs.APP_SETTINGS) B.tabs.APP_SETTINGS = B.tabs.APP_SETTINGS.filter(r => r[0] !== 'openOrderParties');
+Object.keys(B.screens).forEach(k => { if (B.screens[k].settings) delete B.screens[k].settings.openOrderParties; (B.screens[k].trucks || []).forEach(t => { delete t.buyRate; }); });
 // Stage values follow the new Closed rule (checked in parity / receivables tests); here only that Dispatch still gets one.
 [A, B].forEach(X => Object.keys(X.screens).forEach(k => (X.screens[k].trucks || []).forEach(t => { if ('_st' in t) t._st = 'present'; })));
 

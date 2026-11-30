@@ -392,6 +392,20 @@ function multiFirm() { return visFirms().length > 1; }
 function plantFirm() { return normName(D && D.settings.plantFirm || ''); }
 function firmOf(o) { return o && o.firm ? normName(o.firm) : firms()[0]; }
 function isFirm(name) { return !!name && firms().indexOf(normName(name)) >= 0; }
+/* Open orders (Nitish, 30-11-2026): a PO whose supplier, or an SO whose customer, is in setting openOrderParties (Shree Ram
+   Solvex). Rate and quantity on the order are optional, no quantity limit, the rate is typed on each truck (buyRate /
+   saleRate). The same on the server (openParties_ / isOpenOrder_). */
+function openParties() { var v = D && D.settings ? D.settings.openOrderParties : undefined; return String(v === undefined ? 'SHREE RAM SOLVEX' : v || '').split(',').map(normName).filter(String); }
+function isOpenParty(name) { return !!name && openParties().indexOf(normName(name)) >= 0; }
+function isOpenOrder(o, kind) { return !!o && isOpenParty(kind === 'po' ? o.plant : o.buyer); }
+/* Weighted average rate of [qty, rate] parts; parts without a rate are left out (the same as avgRate_ on the server). */
+function rateAvg(parts) { var q = 0, a = 0; parts.forEach(function (p) { if (p[0] > 0 && p[1] > 0) { q += p[0]; a += p[0] * p[1]; } }); return q ? r2(a / q) : 0; }
+/* The purchase and sale parts [qty on the dispatch weight, rate] of a truck; only the part on order id when given. */
+function buyParts(t, id) { return [[t.po, t.poQ1, t.purRate], [t.po2, t.poQ2, t.rate2]].filter(function (p) { return p[0] && (!id || p[0] === id); }).map(function (p) { return [p[1], p[2]]; }); }
+function sellParts(t, id) { if (!t.so || t.plantPO) return []; return [[t.so, t.soQ1, t.rateUsed], [t.so2, t.soQ2, t.rateOwn ? t.rateUsed : t.soRate2]].filter(function (p) { return p[0] && (!id || p[0] === id); }).map(function (p) { return [p[1], p[2]]; }); }
+/* A truck on a Shree Ram order with no rate yet (none on the truck, none on the order). */
+function buyPending(t) { return !!t.L && (isOpenOrder(PO[t.po], 'po') && !(t.purRate > 0) || !!t.po2 && isOpenOrder(PO[t.po2], 'po') && !(t.rate2 > 0)); }
+function sellPending(t) { return !!t.L && !t.plantPO && (isOpenOrder(SO[t.so], 'so') && !(t.rateUsed > 0) || !!t.so2 && !t.rateOwn && isOpenOrder(SO[t.so2], 'so') && !(t.soRate2 > 0)); }
 function shortFirm(f) {
   f = normName(f); if (!f) return '';
   var w = f.split(' '), keep = [];
@@ -732,7 +746,9 @@ function derive(t) {
   if (plantPO) so = null;
   var L = n(t.loadWt), U = n(t.unloadWt), R = n(t.received), A = n(t.advance), FR = n(t.frate), DED = n(t.deduction);
   var own = t.saleRate === '' || t.saleRate == null ? null : n(t.saleRate);
-  var poRate = po ? n(po.rate) : 0, poG = po ? n(po.gst) : 0, soRate = so ? (own !== null ? own : n(so.rate)) : 0, soG = so ? n(so.gst) : 0;
+  // Shree Ram orders (30-11-2026): a purchase rate typed on the truck (buyRate, GST extra) prices the whole truck, like saleRate.
+  var ownBuy = t.buyRate === '' || t.buyRate == null ? null : n(t.buyRate);
+  var poRate = po ? (ownBuy !== null ? ownBuy : n(po.rate)) : 0, poG = po ? n(po.gst) : 0, soRate = so ? (own !== null ? own : n(so.rate)) : 0, soG = so ? n(so.gst) : 0;
   var x = Object.assign({}, t);
   x.L = L; x.U = U; x.R = R; x.A = A; x.FR = FR; x.DED = DED;
   x.plant = po ? po.plant : ''; x.buyer = so ? so.buyer : '';
@@ -741,13 +757,13 @@ function derive(t) {
   // One truck on two orders (Nitish, 24-11-2026): the first order takes a fixed part, the second the rest. PO: poQty of
   // the dispatch weight at PO 1's rate, the rest at PO 2's. SO: soQty of the sale weight (received, or dispatch until
   // received) at SO 1's rate, the rest at SO 2's, so a shortage falls on SO 2 and is charged at SO 2's rate.
-  // A rate typed on the truck (saleRate) still prices the whole truck.
+  // A rate typed on the truck (saleRate / buyRate) still prices the whole truck.
   var p2 = t.po2 && po2 ? po2 : null, s2 = so && t.so2 && so2 ? so2 : null;
   x.poQ1 = p2 ? r2(Math.min(L, n(t.poQty))) : L; x.poQ2 = p2 ? r2(L - x.poQ1) : 0;
   x.soQ1 = s2 ? r2(Math.min(L, n(t.soQty))) : so ? L : 0; x.soQ2 = s2 ? r2(L - x.soQ1) : 0;
-  x.pur1Tot = x.purTot; x.pur2Tot = 0; x.rate2 = p2 ? n(p2.rate) : 0;
+  x.pur1Tot = x.purTot; x.pur2Tot = 0; x.rate2 = p2 ? (ownBuy !== null ? ownBuy : n(p2.rate)) : 0; x.purRate = poRate;
   if (p2) {
-    var e1 = r2(x.poQ1 * poRate), e2 = r2(x.poQ2 * n(p2.rate));
+    var e1 = r2(x.poQ1 * poRate), e2 = r2(x.poQ2 * x.rate2);
     x.pur1Tot = r2(e1 * (1 + poG)); x.pur2Tot = r2(e2 * (1 + n(p2.gst))); x.purEx = r2(e1 + e2); x.purTot = r2(x.pur1Tot + x.pur2Tot);
   }
   x.saleWt = U || L;
@@ -911,6 +927,8 @@ function flagIssues() {
       if (t.carryOut > 0) t.issues.push({ bad: 0, msg: 'Advance ' + inr(t.carryOut) + ' more than this trip\u2019s freight. Adjusted on the next trip of ' + t.truck });
       if (t.carryIn > 0) t.issues.push({ bad: 0, msg: inr(t.carryIn) + ' extra advance from an earlier trip of this truck adjusted here' });
       if (t.fBuyer && t.A) t.issues.push({ bad: 1, msg: 'Customer pays freight, but you gave ' + inr(t.A) + ' freight advance. Recover it' });
+      if (buyPending(t)) t.issues.push({ bad: 1, msg: 'Rate pending: type the purchase rate for this truck (' + t.plant + ' order, rate per truck). Edit truck' });
+      if (sellPending(t)) t.issues.push({ bad: 1, msg: 'Rate pending: type the sale rate for this truck (' + t.buyer + ' order, rate per truck). Edit truck' });
     }
     if (!t.po || !PO[t.po]) t.issues.push({ bad: 1, msg: 'PO ' + (t.po || '(blank)') + ' not found' });
     if (t.so && !SO[t.so]) t.issues.push({ bad: 1, msg: 'SO ' + t.so + ' not found' });
@@ -935,9 +953,16 @@ function orderStats(kind, o) {
   var key = kind === 'po' ? 'po' : 'so';
   var tr = liveAll().filter(function (t) { return t[key] === o.id || t[key + '2'] === o.id; });
   var pL = function (t) { return partOn(t, key, o.id, t.L); }, pU = function (t) { return partOn(t, key, o.id, t.U); };
-  var done = sum(tr, pL), q = n(o.qty), tl = tol();
-  return { tr: tr, done: r2(done), unl: r2(sum(tr, pU)), short: r2(sum(tr, function (t) { return t.U ? Math.max(0, pL(t) - pU(t)) : 0; })), bal: r2(q - done), pct: q ? Math.min(100, done / q * 100) : 0,
-    lim: r2(q * (1 + tl)), complete: q > 0 && done >= q * (1 - tl) - 0.005, over: q > 0 && done > q * (1 + tl) + 0.005 };
+  var done = sum(tr, pL), q = n(o.qty), tl = tol(), op = isOpenOrder(o, kind);
+  var s = { tr: tr, done: r2(done), unl: r2(sum(tr, pU)), short: r2(sum(tr, function (t) { return t.U ? Math.max(0, pL(t) - pU(t)) : 0; })), bal: r2(q - done), pct: q ? Math.min(100, done / q * 100) : 0,
+    lim: r2(q * (1 + tl)), complete: !op && q > 0 && done >= q * (1 - tl) - 0.005, over: !op && q > 0 && done > q * (1 + tl) + 0.005, open: op };
+  if (op) { // Shree Ram orders: no quantity limit; average rates of the trucks (weighted by qty, trucks without a rate left out)
+    var parts = function (f, mine) { var a = []; tr.forEach(function (t) { f(t, mine ? o.id : '').forEach(function (p) { a.push(p); }); }); return a; };
+    s.bal = 0; s.pct = 0;
+    s.avgBuy = rateAvg(parts(buyParts, key === 'po')); s.avgSell = rateAvg(parts(sellParts, key === 'so'));
+    s.pending = tr.filter(function (t) { return buyPending(t) || sellPending(t); }).length;
+  }
+  return s;
 }
 /* An open order at 99%+ of its quantity: "Complete" (or "Over the limit") and a Short-close button for those who manage orders. */
 function completeTag(kind, o, s) {
@@ -945,6 +970,8 @@ function completeTag(kind, o, s) {
   return (s.over ? ' <span class="tag">Over the limit by ' + qt(s.done - s.lim) + ' qtl</span>' : ' <span class="tag ok">Complete</span>') +
     (P.orders ? ' <button type="button" class="pill sc" data-act="settle" data-kind="' + kind + '" data-id="' + esc(o.id) + '">Short-close</button>' : '');
 }
+/* "avg buy ₹2,610 + GST · avg sale ₹2,745" for an open (Shree Ram) order */
+function openRates(s) { return 'rate per truck · avg buy ' + (s.avgBuy ? inr(s.avgBuy) : '—') + ' · avg sale ' + (s.avgSell ? inr(s.avgSell) : '—'); }
 function isOpen(o) { return o.status !== 'Cancelled' && o.status !== 'Settled'; }
 
 /* What this person should do next on this truck */
@@ -1219,8 +1246,8 @@ function orderRows(kind, compact) {
     return '<div class="oc" style="' + (cx ? 'opacity:.55' : '') + '"><div class="m"><div class="r"><span><span class="sn">' + (i + 1) + '.</span> ' + lnk(kind, o.id) + ' ' + firmTag(firmOf(o)) + ' · ' + lnk(kind === 'po' ? 'plant' : 'buyer', party) + (kind === 'po' && o.poType === 'plant' ? ' <span class="tag own">own plant</span>' : '') + '</span>' +
       (cx ? '<span class="tag">Cancelled</span>' : '') + (o.status === 'Settled' ? '<span class="tag ok">Short-closed</span>' : '') + completeTag(kind, o, s) + (P.money && kind === 'so' && !cx && (!o.gstMode || !o.freightMode) ? '<span class="tag wn">Set rate type</span>' : '') + '</div>' +
       '<div class="prog ' + (s.bal < 0 ? 'over' : '') + '"><i style="width:' + s.pct.toFixed(1) + '%"></i></div>' +
-      '<div class="r mu num"><span>' + qt(s.done) + ' of ' + qt(o.qty) + ' qtl · ' + s.tr.length + ' trucks</span><span class="' + (s.bal < 0 ? 'over' : '') + '">Balance <b>' + qt(s.bal) + '</b></span></div>' +
-      (!compact && P.money ? '<div class="mu" style="font-size:12.5px;margin-top:3px">' + inr(o.rate) + (kind === 'so' ? ' · ' + terms(o) + (o.creditDays !== '' && o.creditDays != null ? ' · ' + o.creditDays + ' days credit' : '') : ' + GST ' + Math.round(n(o.gst) * 100) + '%') + ' · ' + dmy(o.date) + '</div>' : '') +
+      (s.open ? '<div class="r mu num"><span>' + qt(s.done) + ' qtl · ' + s.tr.length + ' trucks</span><span>No limit · rate per truck</span></div>' : '<div class="r mu num"><span>' + qt(s.done) + ' of ' + qt(o.qty) + ' qtl · ' + s.tr.length + ' trucks</span><span class="' + (s.bal < 0 ? 'over' : '') + '">Balance <b>' + qt(s.bal) + '</b></span></div>') +
+      (!compact && P.money ? '<div class="mu" style="font-size:12.5px;margin-top:3px">' + (s.open ? openRates(s) : inr(o.rate)) + (kind === 'so' ? ' · ' + terms(o) + (o.creditDays !== '' && o.creditDays != null ? ' · ' + o.creditDays + ' days credit' : '') : ' + GST ' + Math.round(n(o.gst) * 100) + '%') + ' · ' + dmy(o.date) + '</div>' : '') +
       '</div>' + (!compact ? '<button type="button" class="more" data-act="ordermenu" data-kind="' + kind + '" data-id="' + esc(o.id) + '" aria-label="More">⋯</button>' : '') + '</div>';
   }).join('');
 }
@@ -1239,11 +1266,11 @@ function orderTable(kind) {
     var goes = kind === 'po' ? (o.poType === 'plant' ? '<span class="tag own">Own plant</span> ' + esc(shortFirm(plantFirm())) : o.linkSO && SO[o.linkSO] ? 'Sells to ' + lnk('buyer', SO[o.linkSO].buyer) + '<small>' + lnk('so', o.linkSO) + '</small>' : '<span class="mu">Customer per truck</span>') :
       (isFirm(o.buyer) ? '<span class="tag own">Group company</span> ' : '') + (M ? '<span class="sm">' + terms(o) + (o.creditDays !== '' && o.creditDays != null ? ' · ' + o.creditDays + ' days' : '') + '</span>' : '');
     return '<div class="tr ' + (cx ? 'cx' : '') + '"><div class="td sn" data-l="S.No.">' + (i + 1) + '</div><div class="td">' + lnk(kind, o.id) + ntsm(kind, o.id) + '</div>' + (mf ? '<div class="td" data-l="Firm">' + firmTag(firmOf(o)) + '</div>' : '') +
-      '<div class="td wide" data-l="' + (kind === 'po' ? 'Supplier' : 'Customer') + '">' + lnk(kind === 'po' ? 'plant' : 'buyer', party) + via + (cx ? ' <span class="tag">Cancelled</span>' : '') + (o.status === 'Settled' ? ' <span class="tag ok">Short-closed</span>' : '') + (M && kind === 'so' && !cx && (!o.gstMode || !o.freightMode) ? ' <span class="tag wn">Set rate type</span>' : '') + completeTag(kind, o, s) + '<div class="prog ' + (s.bal < 0 ? 'over' : '') + '"><i style="width:' + s.pct.toFixed(1) + '%"></i></div></div>' +
+      '<div class="td wide" data-l="' + (kind === 'po' ? 'Supplier' : 'Customer') + '">' + lnk(kind === 'po' ? 'plant' : 'buyer', party) + via + (cx ? ' <span class="tag">Cancelled</span>' : '') + (o.status === 'Settled' ? ' <span class="tag ok">Short-closed</span>' : '') + (M && kind === 'so' && !cx && (!o.gstMode || !o.freightMode) ? ' <span class="tag wn">Set rate type</span>' : '') + (s.open ? ' <span class="tag own">Rate per truck</span>' + (M && s.pending ? ' <span class="tag wn">Rate pending: ' + trk(s.pending) + '</span>' : '') : '') + completeTag(kind, o, s) + '<div class="prog ' + (s.bal < 0 ? 'over' : '') + '"><i style="width:' + s.pct.toFixed(1) + '%"></i></div></div>' +
       '<div class="td" data-l="' + (kind === 'po' ? 'Goes to' : 'Terms') + '">' + goes + '</div>' +
-      '<div class="td" data-l="Date">' + dmy(o.date) + '</div><div class="td r num" data-l="Quantity">' + qt(o.qty) + '</div>' +
-      (M ? '<div class="td r num" data-l="Rate">' + inr(o.rate) + (kind === 'po' ? '<small>+ GST ' + Math.round(n(o.gst) * 100) + '%</small>' : '') + '</div>' : '') +
-      '<div class="td r num" data-l="' + (kind === 'po' ? 'Loaded' : 'Dispatched') + '">' + qt(s.done) + '</div><div class="td r num ' + (s.bal < 0 ? 'over' : '') + '" data-l="Balance"><b>' + qt(s.bal) + '</b></div>' +
+      '<div class="td" data-l="Date">' + dmy(o.date) + '</div><div class="td r num" data-l="Quantity">' + (s.open ? 'No limit' : qt(o.qty)) + '</div>' +
+      (M ? '<div class="td r num" data-l="Rate">' + (s.open ? (kind === 'po' ? (s.avgBuy ? inr(s.avgBuy) : '—') + '<small>avg per truck + GST ' + Math.round(n(o.gst) * 100) + '%</small>' : (s.avgSell ? inr(s.avgSell) : '—') + '<small>avg per truck</small>') : inr(o.rate) + (kind === 'po' ? '<small>+ GST ' + Math.round(n(o.gst) * 100) + '%</small>' : '')) + '</div>' : '') +
+      '<div class="td r num" data-l="' + (kind === 'po' ? 'Loaded' : 'Dispatched') + '">' + qt(s.done) + '</div><div class="td r num ' + (s.bal < 0 ? 'over' : '') + '" data-l="Balance">' + (s.open ? '—' : '<b>' + qt(s.bal) + '</b>') + '</div>' +
       '<div class="td r num" data-l="Trucks">' + s.tr.length + '</div><div class="td acts"><button type="button" class="ib" data-act="ordermenu" data-kind="' + kind + '" data-id="' + esc(o.id) + '" aria-label="More">⋯</button></div></div>';
   }).join('') + '</div>';
   return h;
@@ -1254,14 +1281,19 @@ function vOrder(kind, id) {
   var s = orderStats(kind, o), tr = s.tr.slice().sort(sortT), party = kind === 'po' ? o.plant : o.buyer;
   var extra = (P.money ? '<button type="button" class="btn sm" data-go="oreport" data-id="' + esc(kind + '|' + id) + '">Report</button>' : '') + (P.exportX ? '<button type="button" class="btn sm" data-act="exportPage" data-kind="' + kind + '" data-id="' + esc(id) + '">Excel</button>' : '') + (P.orders ? '<button type="button" class="btn sm" data-act="' + (kind === 'po' ? 'editPO' : 'editSO') + '" data-id="' + esc(id) + '">Edit</button>' : '');
   var goes = (kind === 'po' ? (o.poType === 'plant' ? ' · goes to own plant (' + esc(plantFirm()) + ')' : o.linkSO && SO[o.linkSO] ? ' · sells to ' + lnk('so', o.linkSO) + ' ' + lnk('buyer', SO[o.linkSO].buyer) : '') : (isFirm(o.buyer) ? ' · <span class="tag own">group company</span>' : ''));
-  var h = pageHead(esc(id) + ' ' + firmTag(firmOf(o)), (multiFirm() ? esc(firmOf(o)) + ' · ' : '') + (kind === 'po' ? 'Supplier ' : 'Customer ') + lnk(kind === 'po' ? 'plant' : 'buyer', party) + ' · ' + dmy(o.date) + (P.money ? ' · ' + inr(o.rate) + (kind === 'so' ? ' ' + terms(o) : ' + GST') : '') + goes + (o.status === 'Cancelled' ? ' · <span class="over">Cancelled</span>' : '') + (o.status === 'Settled' ? ' · <span class="tag ok">Short-closed</span>' : '') + completeTag(kind, o, s), extra, newTab(kind, id));
-  h += '<div class="kpis">' + kpi('Ordered', qt(o.qty) + ' qtl') + kpi(kind === 'po' ? 'Loaded' : 'Dispatched', qt(s.done) + ' qtl', trk(s.tr.length)) + kpi('Balance', qt(s.bal) + ' qtl', '', s.bal < 0 ? 'bad' : '') +
+  var h = pageHead(esc(id) + ' ' + firmTag(firmOf(o)), (multiFirm() ? esc(firmOf(o)) + ' · ' : '') + (kind === 'po' ? 'Supplier ' : 'Customer ') + lnk(kind === 'po' ? 'plant' : 'buyer', party) + ' · ' + dmy(o.date) + (P.money ? ' · ' + (isOpenOrder(o, kind) ? 'rate per truck' + (n(o.rate) > 0 ? ' (blank = ' + inr(o.rate) + ')' : '') : inr(o.rate)) + (kind === 'so' ? ' ' + terms(o) : ' + GST') : '') + goes + (o.status === 'Cancelled' ? ' · <span class="over">Cancelled</span>' : '') + (o.status === 'Settled' ? ' · <span class="tag ok">Short-closed</span>' : '') + completeTag(kind, o, s), extra, newTab(kind, id));
+  if (s.open) h += '<div class="kpis">' + kpi('Quantity', 'No limit', 'rate typed on each truck') + kpi(kind === 'po' ? 'Purchased (loaded)' : 'Dispatched', qt(s.done) + ' qtl', trk(s.tr.length)) +
+    kpi('Sold (received)', qt(s.unl) + ' qtl', 'on the road ' + qt(r2(sum(s.tr.filter(function (t) { return !t.U; }), function (t) { return partOn(t, kind, o.id, t.L); })))) + kpi('Shortage', qt(s.short) + ' qtl', '', s.short > 0 ? 'warn' : '') +
+    (P.money ? kpi('Avg purchase rate', s.avgBuy ? rs2(s.avgBuy) : '—', '+ GST, weighted by qty') + kpi('Avg sale rate', s.avgSell ? rs2(s.avgSell) : '—', 'as typed on the trucks') + (s.pending ? kpi('Rate pending', trk(s.pending), 'type the rate on these trucks', 'bad') : '') : '');
+  else h += '<div class="kpis">' + kpi('Ordered', qt(o.qty) + ' qtl') + kpi(kind === 'po' ? 'Loaded' : 'Dispatched', qt(s.done) + ' qtl', trk(s.tr.length)) + kpi('Balance', qt(s.bal) + ' qtl', '', s.bal < 0 ? 'bad' : '') +
     kpi('Unloaded', qt(s.unl) + ' qtl') + kpi('Shortage', qt(s.short) + ' qtl', '', s.short > 0 ? 'warn' : '');
   if (P.money) {
     var amt = function (t) { return amtOn(t, kind, id); };
-    if (kind === 'po') h += kpi('Supplier amount', inr(sum(tr, amt))) + kpi('Unpaid to supplier', inr(sum(tr.filter(function (t) { return !t.plantPaid; }), amt)), '', 'warn') +
+    // open (Shree Ram) orders: total purchase and sale amount of the trucks (incl. GST)
+    if (s.open) h += kpi('Purchase amount', inr(sum(tr, kind === 'po' ? amt : function (t) { return t.purTot; })), 'incl. GST') + kpi('Sale amount', inr(sum(tr, kind === 'so' ? amt : function (t) { return t.so ? t.saleTot : 0; })), 'incl. GST, received wt (loaded until unloaded)');
+    if (kind === 'po') h += (s.open ? '' : kpi('Supplier amount', inr(sum(tr, amt)))) + kpi('Unpaid to supplier', inr(sum(tr.filter(function (t) { return !t.plantPaid; }), amt)), '', 'warn') +
       kpi('Freight to pay', inr(sum(tr.filter(function (t) { return t.U && !t.freightPaid && !t.fBuyer; }), function (t) { return t.netPay; })));
-    else h += kpi('Sale total', inr(sum(tr.filter(function (t) { return t.U; }), amt)), 'unloaded trucks') +
+    else h += (s.open ? '' : kpi('Sale total', inr(sum(tr.filter(function (t) { return t.U; }), amt)), 'unloaded trucks')) +
       kpi('Freight paid', inr(sum(tr.filter(function (t) { return t.freightPaid; }), function (t) { return t.netPay; })));
   }
   h += '</div>' + (kind === 'po' ? poFlow(o, tr) : '') + '<h2>Trucks</h2>' + truckTable(kind === 'po' && FLOWSEL ? tr.filter(flowMatch()) : tr, kind, id);
@@ -1325,7 +1357,7 @@ function vParty(kind, name) {
     var ord = (kind === 'buyer' ? D.so : D.po).filter(function (o) { return normName(kind === 'buyer' ? o.buyer : o.plant) === key; });
     h += '<h2>' + (kind === 'buyer' ? 'Sale orders' : 'Purchase orders') + '</h2><div class="panel">' + (ord.length ? ord.map(function (o, i) {
       var s = orderStats(kind === 'buyer' ? 'so' : 'po', o);
-      return '<div class="oc"><div class="m"><div class="r"><span><span class="sn">' + (i + 1) + '.</span> ' + lnk(kind === 'buyer' ? 'so' : 'po', o.id) + (o.status === 'Settled' ? ' <span class="tag ok">Short-closed</span>' : o.status === 'Cancelled' ? ' <span class="tag">Cancelled</span>' : '') + (P.money ? ' · ' + inr(o.rate) : '') + '</span><span class="mu">Balance <b>' + qt(s.bal) + '</b> of ' + qt(o.qty) + '</span></div><div class="prog"><i style="width:' + s.pct.toFixed(1) + '%"></i></div></div></div>';
+      return '<div class="oc"><div class="m"><div class="r"><span><span class="sn">' + (i + 1) + '.</span> ' + lnk(kind === 'buyer' ? 'so' : 'po', o.id) + (o.status === 'Settled' ? ' <span class="tag ok">Short-closed</span>' : o.status === 'Cancelled' ? ' <span class="tag">Cancelled</span>' : '') + (P.money ? ' · ' + (s.open ? openRates(s) : inr(o.rate)) : '') + '</span><span class="mu">' + (s.open ? qt(s.done) + ' qtl · no limit' : 'Balance <b>' + qt(s.bal) + '</b> of ' + qt(o.qty)) + '</span></div><div class="prog"><i style="width:' + s.pct.toFixed(1) + '%"></i></div></div></div>';
     }).join('') : '<div class="empty">No orders.</div>') + '</div>';
   }
   if (kind === 'buyer' && P.money) h += custStatement(key);
@@ -1664,8 +1696,8 @@ function vReports() {
   h += rows.slice(0, LIMIT).map(function (r, i) {
     var cell = function (l, v) { return '<div class="td r num" data-l="' + l + '">' + v + '</div>'; };
     return '<div class="tr"><div class="td sn" data-l="S.No.">' + (i + 1) + '</div><div class="td">' + lnk('oreport', kind + '|' + r.id, r.id) + ' ' + firmTag(r.firm) + (r.status ? '<small>' + esc(r.status) + '</small>' : '') + '</div>' +
-      '<div class="td wide" data-l="' + (isPO ? 'Supplier' : 'Customer') + '">' + esc(r.party) + '<small>' + dmy(r.date) + '</small></div>' + cell('Rate', repRate(r)) + cell('Quantity', qt(r.qty)) +
-      cell(isPO ? 'Loaded' : 'Dispatched', qt(r.L) + '<small>bal ' + qt(r.bal) + '</small>') + cell('Unloaded', qt(r.U) + (r.road ? '<small>road ' + qt(r.road) + '</small>' : '')) + cell('Trucks', r.trucks) + cell(amtH, '<b>' + inr(r.amt) + '</b>') + '</div>';
+      '<div class="td wide" data-l="' + (isPO ? 'Supplier' : 'Customer') + '">' + esc(r.party) + '<small>' + dmy(r.date) + '</small></div>' + cell('Rate', repRate(r)) + cell('Quantity', r.open ? 'No limit' : qt(r.qty)) +
+      cell(isPO ? 'Loaded' : 'Dispatched', qt(r.L) + (r.open ? '' : '<small>bal ' + qt(r.bal) + '</small>')) + cell('Unloaded', qt(r.U) + (r.road ? '<small>road ' + qt(r.road) + '</small>' : '')) + cell('Trucks', r.trucks) + cell(amtH, '<b>' + inr(r.amt) + '</b>') + '</div>';
   }).join('') + '</div>' + more(rows);
   return h;
 }
@@ -1676,8 +1708,8 @@ function vOrderReport() {
   if (c.err && !c.data) return head + '<div class="panel empty">' + esc(c.err) + '</div>';
   if (!c.data || c.data.order.id !== id || c.data.order.kind !== kind) return head + '<div class="panel empty">Loading…</div>';
   var d = c.data, o = d.order;
-  var h = head + '<div class="sub" style="margin:-4px 0 10px">' + esc(o.party) + ' · ' + dmy(o.date) + ' · ' + rs2(o.rate) + ' ' + esc(o.terms) + (multiFirm() ? ' · ' + esc(shortFirm(o.firm)) : '') + (o.status ? ' · ' + esc(o.status) : '') + '</div>';
-  h += '<div class="kpis" style="margin-bottom:14px">' + kpi('Quantity', qt(o.qty) + ' qtl', 'balance ' + qt(o.bal)) + kpi(isPO ? 'Loaded' : 'Dispatched', qt(o.L) + ' qtl', trk(o.trucks)) +
+  var h = head + '<div class="sub" style="margin:-4px 0 10px">' + esc(o.party) + ' · ' + dmy(o.date) + ' · ' + (o.rate ? rs2(o.rate) + ' ' : '') + esc(o.terms) + (multiFirm() ? ' · ' + esc(shortFirm(o.firm)) : '') + (o.status ? ' · ' + esc(o.status) : '') + '</div>';
+  h += '<div class="kpis" style="margin-bottom:14px">' + (o.open ? kpi('Quantity', 'No limit', 'rate per truck') : kpi('Quantity', qt(o.qty) + ' qtl', 'balance ' + qt(o.bal))) + kpi(isPO ? 'Loaded' : 'Dispatched', qt(o.L) + ' qtl', trk(o.trucks)) +
     kpi('Unloaded', qt(o.U) + ' qtl', o.road ? 'on the road ' + qt(o.road) : '') + kpi('Purchase amount', inr(o.pur), 'incl. GST') + kpi('Sale amount', inr(o.sale), 'incl. GST') + '</div>';
   var cell = function (l, v) { return '<div class="td r num" data-l="' + l + '">' + v + '</div>'; };
   var gc = '44px 1.6fr 1.1fr 1fr 70px .9fr .9fr 1.1fr';
@@ -1965,8 +1997,8 @@ function openMenu(title, sub, items) {
    so editing such a truck shows its PO / SO instead of an empty box (Nitish, 23-11-2026). */
 function closedMark(o) { return o.status === 'Settled' ? ' · short-closed' : o.status === 'Cancelled' ? ' · cancelled' : ''; }
 /* firm (optional): only that firm's orders (the open window, or the firm of the truck's PO). */
-function poOpts(cur, firm) { firm = firm || (FIRM !== 'all' ? FIRM : ''); return D.po.filter(function (p) { return ((p.status !== 'Cancelled' && p.status !== 'Settled') && (!firm || firmOf(p) === firm)) || (!!cur && p.id === cur); }).map(function (p) { var s = orderStats('po', p); return [p.id, p.id + (multiFirm() ? ' · ' + shortFirm(firmOf(p)) : '') + ' · ' + p.plant + (p.poType === 'plant' ? ' (own plant)' : '') + ' · bal ' + qt(s.bal) + (s.complete ? ' · complete' : '') + closedMark(p)]; }); }
-function soOpts(cur, firm) { firm = firm || (FIRM !== 'all' ? FIRM : ''); return D.so.filter(function (s) { return ((s.status !== 'Cancelled' && s.status !== 'Settled') && (!firm || firmOf(s) === firm)) || (!!cur && s.id === cur); }).map(function (o) { var s = orderStats('so', o); return [o.id, o.id + (multiFirm() ? ' · ' + shortFirm(firmOf(o)) : '') + ' · ' + o.buyer + (P.money ? ' · ' + inr(o.rate) + ' ' + terms(o) : '') + ' · bal ' + qt(s.bal) + (s.complete ? ' · complete' : '') + closedMark(o)]; }); }
+function poOpts(cur, firm) { firm = firm || (FIRM !== 'all' ? FIRM : ''); return D.po.filter(function (p) { return ((p.status !== 'Cancelled' && p.status !== 'Settled') && (!firm || firmOf(p) === firm)) || (!!cur && p.id === cur); }).map(function (p) { var s = orderStats('po', p); return [p.id, p.id + (multiFirm() ? ' · ' + shortFirm(firmOf(p)) : '') + ' · ' + p.plant + (p.poType === 'plant' ? ' (own plant)' : '') + (s.open ? ' · rate per truck' : ' · bal ' + qt(s.bal)) + (s.complete ? ' · complete' : '') + closedMark(p)]; }); }
+function soOpts(cur, firm) { firm = firm || (FIRM !== 'all' ? FIRM : ''); return D.so.filter(function (s) { return ((s.status !== 'Cancelled' && s.status !== 'Settled') && (!firm || firmOf(s) === firm)) || (!!cur && s.id === cur); }).map(function (o) { var s = orderStats('so', o); return [o.id, o.id + (multiFirm() ? ' · ' + shortFirm(firmOf(o)) : '') + ' · ' + o.buyer + (P.money ? ' · ' + (s.open ? 'rate per truck' : inr(o.rate)) + ' ' + terms(o) : '') + (s.open ? '' : ' · bal ' + qt(s.bal)) + (s.complete ? ' · complete' : '') + closedMark(o)]; }); }
 function firmOpts() { return visFirms().map(function (f) { return [f, f]; }); }
 function names(list, key) { var m = {}; list.forEach(function (x) { if (x[key]) m[normName(x[key])] = 1; }); return Object.keys(m).sort(); }
 /* Transporter names for the truck forms: from the trucks, and from transporter advances (a transporter can have an
@@ -2013,7 +2045,7 @@ function qtyProblem(id, orig, v) {
   [['po', PO, 'loaded'], ['so', SO, 'dispatched']].forEach(function (c) {
     [me[c[0]], me[c[0] + '2']].forEach(function (oid) {
       var o = oid && c[1][oid];
-      if (out || !o || !(n(o.qty) > 0) || o.status === 'Cancelled' || o.status === 'Settled') return;
+      if (out || !o || !(n(o.qty) > 0) || o.status === 'Cancelled' || o.status === 'Settled' || isOpenOrder(o, c[0])) return; // open orders: no limit
       var onIt = !!orig && (orig[c[0]] === oid || orig[c[0] + '2'] === oid);
       var others = r2(sum(liveAll().filter(function (t) { return t.id !== id; }), function (t) { return partOn(t, c[0], oid, t.L); }));
       var mine = partOn(me, c[0], oid, L), before = onIt ? partOn(orig, c[0], oid, oL) : 0, limit = n(o.qty) * (1 + tl), full = n(o.qty) * (1 - tl);
@@ -2034,7 +2066,7 @@ function orderLeft(k, o, exceptId) {
 }
 function splitFor(k, chosenId, L, tid) {
   var map = k === 'po' ? PO : SO, o = map[chosenId], who = k === 'po' ? 'plant' : 'buyer';
-  if (!o) return null;
+  if (!o || isOpenOrder(o, k)) return null; // open (Shree Ram) orders have no limit: nothing to split
   var open = (k === 'po' ? D.po : D.so).filter(function (x) {
     return isOpen(x) && firmOf(x) === firmOf(o) && normName(x[who]) === normName(o[who]) &&
       (k === 'po' ? (x.poType === 'plant') === (o.poType === 'plant') : String(x.freightMode || '') === String(o.freightMode || ''));
@@ -2151,8 +2183,9 @@ function actNewTruck() {
   ];
   fields.push({ k: 'frate', label: 'Freight rate per qtl (needed with weight)', type: 'number' });
   if (P.truckMoney) fields.push({ k: 'advance', label: 'Freight advance (₹)', type: 'number' });
+  if (P.truckMoney && openParties().length) fields.push({ sec: openParties().map(shortFirm).join(', ') + ' orders: rate on this truck' }, { k: 'buyRate', label: 'Purchase rate (₹/qtl, GST extra)', type: 'number', help: 'Only for a ' + openParties().join(', ') + ' PO. Can be added later.' }, { k: 'saleRate', label: 'Sale rate (₹/qtl)', type: 'number', help: 'As the sale order says (GST incl. or extra). Blank = sale order rate.' });
   openForm({ title: 'New truck', sub: 'The dispatch number is created automatically.', fn: 'api_saveTruck', done: 'Truck added', warn: truckWarn('', null), submit: 'Save truck',
-    check: function (v) { var p = PO[v.po]; return weightNeeds(v) || (p && p.poType === 'plant' && v.so ? v.po + ' goes to your own plant. Leave the customer blank.' : null); },
+    check: function (v) { var p = PO[v.po]; return weightNeeds(v) || (p && p.poType === 'plant' && v.so ? v.po + ' goes to your own plant. Leave the customer blank.' : null) || rateCheck(v, null); },
     values: { placedOn: D.today, po: lastPo ? lastPo.id : '', frate: D.settings.defaultFreightRate || '' }, fields: fields });
 }
 function actEditTruck(id) {
@@ -2171,10 +2204,12 @@ function actEditTruck(id) {
   if (!t.plantPO) fields.push({ k: 'so2', label: 'Second SO', type: 'select', options: sameParty(soOpts(t.so2, t.firm), t.so2, t.so, 'buyer', t.buyer), blank: 'No second SO', full: 1 }, { k: 'soQty', label: 'Qty on the first SO (qtl)', type: 'number' }, { k: 'so2Qty', label: 'Qty on the second SO (qtl)', type: 'number' });
   if (!P.truckMoney) fields.push({ k: 'frate', label: 'Freight rate per qtl (needed with weight)', type: 'number' });
   if (P.truckMoney) fields = fields.concat([{ sec: 'Freight' }, { k: 'frate', label: 'Freight rate per qtl', type: 'number' }, { k: 'advance', label: 'Freight advance (₹)', type: 'number' }, { k: 'detention', label: 'Detention (₹)', type: 'number', help: 'Only if agreed with the transporter. Suggestion: ' + t.freeDays + ' free days, then ' + inr(t.perDay) + '/day' + (t.detSuggest ? ' = ' + inr(t.detSuggest) : '') + '.' }]);
-  if (P.truckMoney && !t.plantPO) fields.push({ k: 'saleRate', label: 'Invoice rate for this vehicle (₹/qtl)', type: 'number', help: 'Only if this invoice has a different rate. Blank = sale order rate' + (SO[t.so] ? ' (' + inr(SO[t.so].rate) + ')' : '') + '.' });
+  var opSO = isOpenOrder(SO[t.so], 'so'), opPO = isOpenOrder(PO[t.po], 'po') || isOpenOrder(PO[t.po2], 'po');
+  if (P.truckMoney && (opPO || n(t.buyRate) > 0)) fields.push({ k: 'buyRate', label: 'Purchase rate for this vehicle (₹/qtl, GST extra)', type: 'number', help: opPO ? 'Rate per truck for ' + t.plant + '. Blank = PO rate' + (n((PO[t.po] || {}).rate) > 0 ? ' (' + inr(PO[t.po].rate) + ')' : '') + '.' : 'Only for ' + openParties().join(', ') + ' POs. Clear it for this PO.' });
+  if (P.truckMoney && !t.plantPO) fields.push({ k: 'saleRate', label: opSO ? 'Sale rate for this vehicle (₹/qtl)' : 'Invoice rate for this vehicle (₹/qtl)', type: 'number', help: (opSO ? 'Rate per truck for ' + t.buyer + ' (' + terms(SO[t.so]) + ').' : 'Only if this invoice has a different rate.') + ' Blank = sale order rate' + (SO[t.so] && n(SO[t.so].rate) > 0 ? ' (' + inr(SO[t.so].rate) + ')' : '') + '.' });
   if (P.editClosed) fields = fields.concat([{ sec: 'Owner corrections only' }, { k: 'received', label: 'Total received from customer (₹)', type: 'number' }, { k: 'deduction', label: 'Total deduction (₹)', type: 'number' }]);
   fields.push({ k: 'note', label: 'Note', type: 'textarea', full: 1 });
-  openForm({ title: 'Edit ' + t.truck, sub: esc(t.id) + ' · ' + t.stage, fn: 'api_saveTruck', warn: truckWarn(id, t), check: function (v) { return weightNeeds(v) || splitMatch(v, t); }, values: Object.assign({}, t, splitVals(t)), onlyChanged: true,
+  openForm({ title: 'Edit ' + t.truck, sub: esc(t.id) + ' · ' + t.stage, fn: 'api_saveTruck', warn: truckWarn(id, t), check: function (v) { return weightNeeds(v) || splitMatch(v, t) || rateCheck(v, t); }, values: Object.assign({}, t, splitVals(t)), onlyChanged: true,
     build: function (v) { v.id = id; return v; }, fields: fields });
   splitLive(t);
 }
@@ -2192,10 +2227,20 @@ function actLoad(id) {
   var fl = [{ k: 'loadWt', label: 'Weight on the slip', type: 'weight', req: 1, full: 1 }, { k: 'date', label: 'Date out (from the slip)', type: 'date', req: 1 }, { k: 'transporter', label: 'Transporter (can be added later)', list: transporters() }, { k: 'frate', label: 'Freight rate per qtl', type: 'number' }, { k: 'slip', label: 'RST / Weighment Slip No.' }];
   // a truck on two orders: the two quantities are changed with the weight (they must add up to it)
   if (t.po2) fl.push({ sec: 'Split between ' + t.po + ' and ' + t.po2 }, { k: 'poQty', label: 'Qty on ' + t.po + ' (qtl)', type: 'number', req: 1 }, { k: 'po2Qty', label: 'Qty on ' + t.po2 + ' (qtl)', type: 'number', req: 1 });
+  var lso = t.so ? SO[t.so] : PO[t.po] && PO[t.po].linkSO ? SO[PO[t.po].linkSO] : null;
+  if (P.truckMoney && isOpenOrder(PO[t.po], 'po')) fl.push({ k: 'buyRate', label: 'Purchase rate (₹/qtl, GST extra)', type: 'number', help: 'Rate per truck for ' + t.plant + '. Can be added later.' });
+  if (P.truckMoney && !t.plantPO && isOpenOrder(lso, 'so')) fl.push({ k: 'saleRate', label: 'Sale rate (₹/qtl)', type: 'number', help: 'Rate per truck for ' + lso.buyer + ' (' + terms(lso) + '). Can be added later.' });
   if (t.so2 && !t.plantPO) fl.push({ sec: 'Split between ' + t.so + ' and ' + t.so2 }, { k: 'soQty', label: 'Qty on ' + t.so + ' (qtl)', type: 'number', req: 1 }, { k: 'so2Qty', label: 'Qty on ' + t.so2 + ' (qtl)', type: 'number', req: 1 });
-  quick(id, 'Dispatch weight', esc(t.truck + ' · ' + t.id), fl, 'Weight saved', Object.assign({}, t, splitVals(t), { date: t.date || D.today, frate: t.frate === '' || t.frate == null ? (D.settings.defaultFreightRate || '') : t.frate }), truckWarn(id, t), function (v) { return weightNeeds(v) || splitMatch(v, t); });
+  quick(id, 'Dispatch weight', esc(t.truck + ' · ' + t.id), fl, 'Weight saved', Object.assign({}, t, splitVals(t), { date: t.date || D.today, frate: t.frate === '' || t.frate == null ? (D.settings.defaultFreightRate || '') : t.frate }), truckWarn(id, t), function (v) { return weightNeeds(v) || splitMatch(v, t) || rateCheck(v, t); });
   FORM.onlyChanged = false; // the suggested freight rate and date are sent as shown (before, keeping the suggested 85 was refused)
   if (t.po2 || t.so2) splitLive(t);
+}
+/* A purchase rate on the truck is only for open (Shree Ram) POs (the same on the server, checkBuyRate_). */
+function rateCheck(v, t) {
+  var b = 'buyRate' in v ? v.buyRate : t ? t.buyRate : '';
+  if (b === '' || b == null) return null;
+  var p = PO['po' in v ? v.po : t ? t.po : ''], p2 = PO['po2' in v ? v.po2 : t ? t.po2 : ''];
+  return isOpenOrder(p, 'po') || isOpenOrder(p2, 'po') ? null : 'A purchase rate on the truck is only for ' + (openParties().join(', ') || 'Shree Ram') + ' POs. Clear it; this truck takes the PO rate.';
 }
 function actUnload(id) {
   var t = getT(id);
@@ -2265,6 +2310,8 @@ function actOrder(kind, id) {
     fn: kind === 'po' ? 'api_savePO' : 'api_saveSO', values: vals, done: id ? 'Order saved' : 'Order created', onlyChanged: !!id,
     check: function (v) {
       var f = 'firm' in v ? v.firm : vals.firm;
+      if (!isOpenParty(party in v ? v[party] : vals[party]) && (!(n('qty' in v ? v.qty : vals.qty) > 0) || ('rate' in v ? v.rate : vals.rate) === '' || ('rate' in v ? v.rate : vals.rate) == null)) return 'Fill in Quantity and ' + (kind === 'po' ? 'Rate per qtl.' : 'Sale rate per qtl.') + (openParties().length ? ' (Only ' + openParties().join(', ') + ' orders can be without them.)' : '');
+      if (n('qty' in v ? v.qty : vals.qty) < 0 || n('rate' in v ? v.rate : vals.rate) < 0) return 'Quantity and rate cannot be below 0.';
       if (kind === 'so' && normName(v.buyer || vals.buyer) === f) return 'A firm cannot sell to itself. Check the firm and the customer.';
       var lk = 'linkSO' in v ? v.linkSO : vals.linkSO, ty = 'poType' in v ? v.poType : vals.poType;
       if (kind === 'po' && ty !== 'plant' && lk && SO[lk] && firmOf(SO[lk]) !== f) return lk + ' belongs to ' + firmOf(SO[lk]) + '. Choose a sale order of ' + f + '.';
@@ -2278,7 +2325,7 @@ function actOrder(kind, id) {
     build: function (v) { var r = {}; ['date', 'commodity', 'qty', 'rate', 'note', party, 'gstMode', 'freightMode', 'creditDays', 'firm', 'poType', 'linkSO'].forEach(function (k) { if (k in v) r[k] = v[k]; }); if ('gstPct' in v) r.gst = n(v.gstPct) / 100; if (r.poType === 'plant') r.linkSO = ''; if (id) r.id = id; return r; },
     fields: top.concat([
       { k: party, label: kind === 'po' ? 'Supplier' : 'Customer', req: 1, full: 1, list: suggest, help: kind === 'so' && multiFirm() ? 'To sell to your group company, type its name (e.g. ' + firms()[firms().length - 1] + ').' : '' }, { k: 'date', label: kind === 'po' ? 'Contract date' : 'Order date', type: 'date', req: 1 },
-      { k: 'qty', label: 'Quantity (qtl)', type: 'number', req: 1 }, { k: 'rate', label: kind === 'po' ? 'Rate per qtl (GST extra)' : 'Sale rate per qtl', type: 'number', req: 1 }, { k: 'gstPct', label: 'GST %', type: 'number' }
+      { k: 'qty', label: 'Quantity (qtl)', type: 'number', help: openParties().length ? openParties().join(', ') + ': leave blank, no limit.' : '' }, { k: 'rate', label: kind === 'po' ? 'Rate per qtl (GST extra)' : 'Sale rate per qtl', type: 'number', help: openParties().length ? openParties().join(', ') + ': leave blank, the rate is typed on each truck.' : '' }, { k: 'gstPct', label: 'GST %', type: 'number' }
     ]).concat(kind === 'so' ? [
       { k: 'gstMode', label: 'Does the rate include GST?', type: 'select', options: [['incl', 'Yes, GST included (usual)'], ['excl', 'No, GST extra']], blank: 'Choose…', req: 1 },
       { k: 'freightMode', label: 'Does the rate include freight?', type: 'select', options: [['ours', 'Yes, we pay the transporter (usual)'], ['buyer', 'No, customer pays the transporter']], blank: 'Choose…', req: 1 },

@@ -13,14 +13,17 @@ const PO = {
   'PO-01-BCL': { id: 'PO-01-BCL', plant: 'BCL', rate: 1900, gst: 0.05, poType: 'trade' },
   'PO-02-OASIS': { id: 'PO-02-OASIS', plant: 'OASIS ETHANOL', rate: 1850, gst: 0.05, poType: 'plant', firm: 'SHREE RAM SOLVEX' },
   'PO-03-MG': { id: 'PO-03-MG', plant: 'MG PETROCHEM', rate: 1950, gst: 0.05, poType: 'trade', firm: 'RAGHAV TRADING AND COMPANY' },
-  'PO-04-BCL': { id: 'PO-04-BCL', plant: 'BCL', rate: 2575, gst: 0.05, poType: 'trade' }
+  'PO-04-BCL': { id: 'PO-04-BCL', plant: 'BCL', rate: 2575, gst: 0.05, poType: 'trade' },
+  // Shree Ram orders (30-11-2026): no rate on the order, the rate is typed on each truck
+  'PO-05-SRS': { id: 'PO-05-SRS', plant: 'SHREE RAM SOLVEX', rate: '', qty: '', gst: 0.05, poType: 'trade' }
 };
 const SO = {
   'SO-0001': { id: 'SO-0001', buyer: 'GODREJ AGROVET KHANA', rate: 2100, gst: 0.05, gstMode: 'incl', freightMode: 'ours', creditDays: 7 },
   'SO-0002': { id: 'SO-0002', buyer: 'KING FOOD MALERKOTLA', rate: 2000, gst: 0.05, gstMode: 'excl', freightMode: 'buyer', creditDays: '' },
   'SO-0003': { id: 'SO-0003', buyer: 'SHREE RAM SOLVEX', rate: 2050, gst: 0.05, gstMode: 'incl', freightMode: 'ours' },
   'SO-0004': { id: 'SO-0004', buyer: 'GODREJ AGROVET KHANA', rate: 2946, gst: 0.05, gstMode: 'incl', freightMode: 'ours', creditDays: 7 },
-  'SO-0005': { id: 'SO-0005', buyer: 'GODREJ AGROVET KHANA', rate: 2700, gst: 0.05, gstMode: 'excl', freightMode: 'ours', creditDays: 7 }
+  'SO-0005': { id: 'SO-0005', buyer: 'GODREJ AGROVET KHANA', rate: 2700, gst: 0.05, gstMode: 'excl', freightMode: 'ours', creditDays: 7 },
+  'SO-0006': { id: 'SO-0006', buyer: 'SHREE RAM SOLVEX', rate: '', qty: '', gst: 0.05, gstMode: 'incl', freightMode: 'ours' }
 };
 const trucks = [
   { id: 'DISP-0001', date: '2026-11-10', po: 'PO-01-BCL', so: 'SO-0001', truck: 'PB29X0297', loadWt: 384.5, unloadWt: 382, unloadDate: '2026-11-16', frate: 85, advance: 10000, received: 0, deduction: '', detention: '', saleRate: '' },
@@ -38,7 +41,11 @@ const trucks = [
   // only the sale split, second SO with GST extra, not unloaded yet
   { id: 'DISP-0012', date: '2026-11-18', po: 'PO-04-BCL', so: 'SO-0004', so2: 'SO-0005', soQty: 50, truck: 'PB11AA0012', loadWt: 300, frate: 85 },
   // a rate typed on the truck prices the whole truck, even when split
-  { id: 'DISP-0013', date: '2026-11-18', po: 'PO-01-BCL', po2: 'PO-04-BCL', poQty: 100, so: 'SO-0001', so2: 'SO-0004', soQty: 100, saleRate: 2500, truck: 'PB11AA0013', loadWt: 350, unloadWt: 349, unloadDate: '2026-11-19', frate: 85 }
+  { id: 'DISP-0013', date: '2026-11-18', po: 'PO-01-BCL', po2: 'PO-04-BCL', poQty: 100, so: 'SO-0001', so2: 'SO-0004', soQty: 100, saleRate: 2500, truck: 'PB11AA0013', loadWt: 350, unloadWt: 349, unloadDate: '2026-11-19', frate: 85 },
+  // Shree Ram orders: purchase rate and sale rate typed on the truck; one truck with no rate yet (rate pending); a split truck with a typed purchase rate
+  { id: 'DISP-0014', date: '2026-11-18', po: 'PO-05-SRS', so: 'SO-0006', buyRate: 2610, saleRate: 2745, truck: 'PB11SR0014', loadWt: 360, unloadWt: 358.9, unloadDate: '2026-11-19', frate: 60 },
+  { id: 'DISP-0015', date: '2026-11-19', po: 'PO-05-SRS', so: 'SO-0006', buyRate: '', saleRate: '', truck: 'PB11SR0015', loadWt: 355.5, frate: 60 },
+  { id: 'DISP-0016', date: '2026-11-18', po: 'PO-01-BCL', po2: 'PO-04-BCL', poQty: 100, buyRate: 2400, so: 'SO-0001', truck: 'PB11AA0016', loadWt: 350, frate: 85 }
 ];
 
 // Transporter advances (24-11-2026): DISP-0007 (freight paid) took 2,000 when it was paid; the rest is shared by the
@@ -77,7 +84,7 @@ vm.runInContext(calc + '\nD = ' + JSON.stringify({ settings: S, today }) + '; P 
 
 const keys = ['shortOver', 'shortRate', 'advUsed', 'advAvail', 'L', 'U', 'R', 'A', 'FR', 'DED', 'purEx', 'purTot', 'saleWt', 'saleEx', 'saleTot', 'soBase', 'short', 'allow', 'shortDed', 'frAmt', 'trip', 'detDays', 'detSuggest', 'det',
   'netFr', 'netPay', 'carryIn', 'carryOut', 'carryLeft', 'profit', 'st', 'credit', 'due', 'ownBuyer', 'fBuyer', 'plantPO', 'firm', 'rateUsed', 'noSlip', 'cx', 'placed', 'stage',
-  'poQ1', 'poQ2', 'soQ1', 'soQ2', 'pur1Tot', 'pur2Tot', 'rate2', 'sale1Qty', 'sale2Qty', 'sale1Tot', 'sale2Tot', 'soRate2'];
+  'poQ1', 'poQ2', 'soQ1', 'soQ2', 'pur1Tot', 'pur2Tot', 'rate2', 'sale1Qty', 'sale2Qty', 'sale1Tot', 'sale2Tot', 'soRate2', 'purRate'];
 let bad = 0;
 sOut.forEach((s, i) => {
   const c = cv.out[i];
