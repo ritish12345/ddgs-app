@@ -2083,10 +2083,12 @@ function reportHtml_(A, from, to, f, money, who) {
           x.up.length ? tk(x.up.length) + '<br>' + q(x.uq) + ' qtl' : '—']);
     }), ['Total', '', ''].concat(money ? [''] : []).concat([q(sum(sos, function (x) { return x.qty; })), q(sum(sos, function (x) { return x.done; })), q(sum(sos, function (x) { return x.bal; })),
       tk(sum(sos, function (x) { return x.dp.length; })), tk(sum(sos, function (x) { return x.up.length; }))]));
-  h += '<h2>Trucks dispatched (' + disp.length + ')</h2>' + table([['#'], ['Date out'], ['Dispatch No.'], ['Vehicle'], ['Supplier / PO'], ['Customer / SO'], ['Transporter'], ['Loaded qtl', 1]].concat(money ? [['Purchase incl. GST', 1]] : []),
+  // unloaded date next to the date out (Nitish, 01-12-2026); "on the road" until unloaded
+  var ud = function (t) { return t.U && t.unloadDate ? dt(t.unloadDate) : '<span class="mu">on the road</span>'; };
+  h += '<h2>Trucks dispatched (' + disp.length + ')</h2>' + table([['#'], ['Date out'], ['Unloaded'], ['Dispatch No.'], ['Vehicle'], ['Supplier / PO'], ['Customer / SO'], ['Transporter'], ['Loaded qtl', 1]].concat(money ? [['Purchase incl. GST', 1]] : []),
     disp.map(function (t, i) {
-      return [i + 1, dt(t.date), nw(esc(t.id)) + fs(t.firm), nw('<b>' + esc(t.truck) + '</b>'), esc(t.plant) + '<br><span class="mu">' + esc(ordIds_(t, 'po')) + '</span>', dest(t), esc(t.transporter || '—'), q(t.L)].concat(money ? [rs(t.purTot)] : []);
-    }), ['', 'Total', '', '', '', '', '', q(sum(disp, function (t) { return t.L; }))].concat(money ? [rs(sum(disp, function (t) { return t.purTot; }))] : []));
+      return [i + 1, dt(t.date), ud(t), nw(esc(t.id)) + fs(t.firm), nw('<b>' + esc(t.truck) + '</b>'), esc(t.plant) + '<br><span class="mu">' + esc(ordIds_(t, 'po')) + '</span>', dest(t), esc(t.transporter || '—'), q(t.L)].concat(money ? [rs(t.purTot)] : []);
+    }), ['', 'Total', '', '', '', '', '', '', q(sum(disp, function (t) { return t.L; }))].concat(money ? [rs(sum(disp, function (t) { return t.purTot; }))] : []));
   h += '<h2>Trucks unloaded (' + unl.length + ')</h2>' + table([['#'], ['Unloaded'], ['Dispatch No.'], ['Vehicle'], ['Customer / SO'], ['Date out'], ['Loaded qtl', 1], ['Received qtl', 1], ['Shortage qtl', 1]].concat(money ? [['Sale amount', 1], ['Shortage deduction', 1]] : []),
     unl.map(function (t, i) {
       return [i + 1, dt(t.unloadDate), nw(esc(t.id)) + fs(t.firm), nw('<b>' + esc(t.truck) + '</b>'), dest(t), dt(t.date), q(t.L), q(t.U), t.short ? q(t.short) : '—'].concat(money ? [t.plantPO ? '—' : rs(t.saleTot), t.shortDed ? rs(t.shortDed) : '—'] : []);
@@ -2265,13 +2267,13 @@ function orderReportHtml_(d, who) {
   h += '<h2>' + (isPO ? 'Where the trucks went' : 'Where the trucks came from') + '</h2>' + reportTable_(cols, d.groups.map(function (g, i) {
     return [i + 1, e(g.party), e(g.id || '—') + (g.date ? '<br><span class="mu">' + dmy_(g.date) + '</span>' : ''), g.rate ? reportRs_(g.rate) + '<br><span class="mu">' + e(g.terms) + '</span>' : '—', g.trucks, q(g.L), q(g.U), g.amt ? rs(g.amt) : '—'];
   }), ['', 'Total', '', '', o.trucks, q(o.L), q(o.U), rs(isPO ? o.sale : o.pur)]);
-  var tc = [['#'], ['Dispatch No.'], ['Date out'], ['Vehicle'], ['Loaded qtl', 1], ['Unloaded qtl', 1], ['Rate', 1], [amtH, 1]];
+  var tc = [['#'], ['Dispatch No.'], ['Date out'], ['Unloaded'], ['Vehicle'], ['Loaded qtl', 1], ['Unloaded qtl', 1], ['Rate', 1], [amtH, 1]];
   d.groups.forEach(function (g) {
     h += '<h2>' + e(g.id || g.party) + (g.id ? ' · ' + e(g.party) : '') + (g.rate ? ' · ' + reportRs_(g.rate) + ' ' + e(g.terms) : '') + ' · ' + mk(g.trucks) + '</h2>' + reportTable_(tc, g.rows.map(function (r, i) {
-      return [i + 1, e(r.id), '<span class="nw">' + dmy_(r.date) + '</span>', '<b class="nw">' + e(r.truck) + '</b>', q(r.L) + (r.of ? '<br><span class="mu">of ' + q(r.of) + ' (2 orders)</span>' : ''),
-        r.road ? '<span class="mu">on the road</span>' : q(r.U) + '<br><span class="mu">' + dmy_(r.unloadDate) + '</span>', r.rate ? reportRs_(r.rate) : '—',
+      return [i + 1, e(r.id), '<span class="nw">' + dmy_(r.date) + '</span>', r.road ? '<span class="mu">on the road</span>' : '<span class="nw">' + dmy_(r.unloadDate) + '</span>', '<b class="nw">' + e(r.truck) + '</b>', q(r.L) + (r.of ? '<br><span class="mu">of ' + q(r.of) + ' (2 orders)</span>' : ''),
+        r.road ? '—' : q(r.U), r.rate ? reportRs_(r.rate) : '—',
         r.amt ? rs(r.amt) + (isPO && r.road ? '<br><span class="mu">on loaded wt</span>' : '') : '—'];
-    }), ['', 'Total', '', '', q(g.L), q(g.U), '', g.amt ? rs(g.amt) : '—']);
+    }), ['', 'Total', '', '', '', q(g.L), q(g.U), '', g.amt ? rs(g.amt) : '—']);
   });
   return h + '<p class="mu" style="margin-top:14px">Weights in quintals. Amounts incl. GST: purchase on the loaded weight; sale on the received weight (loaded weight until unloaded). A truck on two orders counts only its part on each. DDGS Trade Control.</p></body></html>';
 }

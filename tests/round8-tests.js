@@ -40,6 +40,15 @@ const rowsIn = sec => Math.max(0, count(sec, /<tr>/g) - 1); // minus the heading
   ok(openPO.every(o => section(h, 'Purchase orders').indexOf('>' + o.id) >= 0 || section(h, 'Purchase orders').indexOf('<td>' + o.id) >= 0), 'every open PO is listed (' + openPO.length + ')');
   ok(/Rs /.test(h) && /Purchase incl\. GST/.test(h) && /Sale amount/.test(h) && !/weights only/.test(h), 'Accounts: with rates and amounts');
   ok(s.store.sheet('APP_LOG').dump().some(x => x[2] === 'Report PDF'), 'logged');
+  // unloaded date on every dispatched truck (Nitish, 01-12-2026)
+  const dmyS = x => x.split('-').reverse().join('-');
+  const dRows = section(h, 'Trucks dispatched').split('<tr>').slice(2);
+  const dTrucks = live.filter(t => t.L && inR(t.date));
+  ok(/<th>Date out<\/th><th>Unloaded<\/th>/.test(section(h, 'Trucks dispatched')) && dTrucks.length > 0 && dTrucks.every(t => {
+    const row = dRows.find(x => x.indexOf('>' + t.id + '<') >= 0) || '';
+    const cells = row.split('<td').slice(1);
+    return t.U ? cells[2].indexOf(dmyS(t.unloadDate)) >= 0 : /on the road/.test(cells[2]);
+  }), 'Trucks dispatched: "Unloaded" column right after Date out, with the unload date (or "on the road") on each of ' + dTrucks.length + ' trucks (' + dTrucks.filter(t => t.U).length + ' unloaded)');
 
   const d = html(s.run('api_reportPdf', dis, from, to, ''));
   ok(!/Rs /.test(d) && !/Purchase incl/.test(d) && /weights only/.test(d) && rowsIn(section(d, 'Trucks dispatched')) === nDisp, 'Dispatch: same trucks, weights only (no rates, no Rs)');
@@ -68,7 +77,7 @@ const rowsIn = sec => Math.max(0, count(sec, /<tr>/g) - 1); // minus the heading
   submit(K);
   ok(await idle(K), 'made');
   await new Promise(res => setTimeout(res, 20));
-  ok(/PDF is ready/.test(K.$('#mform').textContent) && /Dispatch report 01-11-2026/.test(K.$('#mform').textContent) && !K.$('#modal').hidden, '"PDF is ready" with download and Drive link');
+  ok(/PDF is ready/.test(K.$('#mform').textContent) && K.$('#mform').textContent.indexOf('Dispatch report 01-' + K.win.dmy(today).slice(3)) >= 0 && !K.$('#modal').hidden, '"PDF is ready" with download and Drive link'); // "This month" follows today's month
   K.win.closeForm();
   K.win.close();
   const V = openApp(s, dis);
