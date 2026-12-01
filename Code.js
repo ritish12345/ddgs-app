@@ -1651,16 +1651,26 @@ function derive_(t, po, so, S, today, po2, so2) {
     var e1 = r2(x.poQ1 * poRate), e2 = r2(x.poQ2 * x.rate2);
     x.pur1Tot = r2(e1 * (1 + poG)); x.pur2Tot = r2(e2 * (1 + n(p2.gst))); x.purEx = r2(e1 + e2); x.purTot = r2(x.pur1Tot + x.pur2Tot);
   }
+  // Shree Ram sale orders (Nitish, 01-12-2026): no sale rate on the truck and none on the order = the truck's cost per
+  // qtl: purchase rate + GST + freight rate (no freight when the customer pays it), in the SO's GST terms (GST extra:
+  // cost ÷ (1 + GST)). Needs the purchase rate; the same in derive (screen).
+  var cost = function (o) {
+    if (!o || n(o.rate) > 0 || !(L > 0) || !(poRate > 0) || (p2 && !(x.rate2 > 0)) || !isOpenOrder_(o, 'so', S)) return 0;
+    var c = (x.poQ1 * poRate * (1 + poG) + x.poQ2 * x.rate2 * (1 + (p2 ? n(p2.gst) : 0))) / L + (o.freightMode === 'buyer' ? 0 : FR);
+    return r2(o.gstMode === 'incl' ? c : c / (1 + n(o.gst)));
+  };
+  x.rateCost = false;
+  if (so && own === null && cost(so) > 0) { soRate = cost(so); x.rateUsed = soRate; x.rateCost = true; }
   x.saleWt = U || L;
   var gIncl = !!(so && so.gstMode === 'incl');
   x.fBuyer = !!(so && so.freightMode === 'buyer');
   x.soBase = gIncl ? soRate / (1 + soG) : soRate;
   x.saleEx = so ? r2(x.saleWt * x.soBase) : 0;
   x.saleTot = so ? r2(gIncl ? x.saleWt * soRate : x.saleEx * (1 + soG)) : 0;
-  x.sale1Qty = so ? x.saleWt : 0; x.sale2Qty = 0; x.sale1Tot = x.saleTot; x.sale2Tot = 0; x.soRate2 = s2 ? n(s2.rate) : 0;
+  x.sale1Qty = so ? x.saleWt : 0; x.sale2Qty = 0; x.sale1Tot = x.saleTot; x.sale2Tot = 0; x.soRate2 = s2 ? n(s2.rate) || cost(s2) : 0;
   var shB = x.soBase, shG = soG; // the rate a shortage is charged at (before GST)
   if (s2 && own === null) {
-    var g2Incl = s2.gstMode === 'incl', sr2 = n(s2.rate), sg2 = n(s2.gst), sb2 = g2Incl ? sr2 / (1 + sg2) : sr2;
+    var g2Incl = s2.gstMode === 'incl', sr2 = x.soRate2, sg2 = n(s2.gst), sb2 = g2Incl ? sr2 / (1 + sg2) : sr2;
     var q1 = r2(Math.min(x.saleWt, n(t.soQty))), q2 = r2(x.saleWt - q1), x1 = r2(q1 * x.soBase), x2 = r2(q2 * sb2);
     x.sale1Qty = q1; x.sale2Qty = q2;
     x.sale1Tot = r2(gIncl ? q1 * soRate : x1 * (1 + soG)); x.sale2Tot = r2(g2Incl ? q2 * sr2 : x2 * (1 + sg2));

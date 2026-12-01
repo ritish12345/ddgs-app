@@ -75,6 +75,25 @@ const row = (s, id) => { const d = s.store.sheet('APP_TRUCKS').dump(); const r =
   ok(RS.order.open && RS.order.rate === 2764.57 && RS.groups[0].rate === 2626.29, SRS + ' report: average sale rate ₹2,764.57; trucks came from ' + SRP + ' at an average ₹2,626.29');
   ok(['pdf', 'xlsx'].every(f => !!s.run('api_reportFile', own, 'po', SRP, '', f).b64) && /no limit/.test(Buffer.from(s.run('api_reportFile', own, 'po', '', '', 'pdf').b64, 'base64').toString('utf8')), 'PDF and Excel made; the list PDF says "no limit"');
 
+  console.log('Shree Ram sale order without a rate: sale rate = purchase rate + GST + freight (01-12-2026)');
+  s.run('api_saveTruck', own, { truck: 'PB11SR0005', po: BCL, so: SRS, placedOn: '2026-11-30', date: '2026-11-30', loadWt: '350', frate: '85', _force: true });
+  const t5 = lastId(s, 'PB11SR0005');
+  ok(T(t5).rateCost === true && T(t5).rateUsed === 2605 && T(t5).saleTot === 911750 && T(t5).purTot === 882000, t5 + ' (' + BCL + ' ₹2,400 → ' + SRS + ', GST incl.): sale rate 2,400 + 5% + freight 85 = ₹2,605; sale 350 × 2,605 = ₹9,11,750 (purchase ₹8,82,000 + freight ₹29,750)');
+  s.run('api_saveTruck', own, { id: t5, unloadDate: today, unloadWt: '349.2', _force: true });
+  ok(T(t5).saleTot === 909666 && T(t5).shortDed === 260.5, 'unloaded 349.20: sale 349.20 × 2,605 = ₹9,09,666; shortage (0.80 − 0.70) × 2,605 = ₹260.50');
+  s.run('api_saveTruck', own, { id: t5, frate: '90', _force: true });
+  ok(T(t5).rateUsed === 2610, 'freight rate changed to 90: the sale rate follows (₹2,610)');
+  s.run('api_saveTruck', own, { id: t5, saleRate: '2700', _force: true });
+  ok(T(t5).rateCost === false && T(t5).rateUsed === 2700 && T(t5).saleTot === 942840, 'a sale rate typed on the truck wins: 349.20 × 2,700 = ₹9,42,840');
+  s.run('api_saveTruck', own, { id: t5, saleRate: '', _force: true });
+  ok(T(t5).rateCost === true && T(t5).rateUsed === 2610, 'cleared again: back to purchase + GST + freight (₹2,610)');
+  ok(T(t0).rateCost === false && T(t4).rateCost === false && !(T(t4).rateUsed > 0), 'a normal sale order keeps its own rate; a Shree Ram truck whose purchase rate is still pending stays "Rate pending"');
+  s.run('api_saveSO', own, { buyer: 'SHREE RAM SOLVEX', date: '2026-11-30', qty: '', rate: '', gst: 0.05, gstMode: 'excl', freightMode: 'buyer', creditDays: 7, commodity: 'DDGS' });
+  const SRX = Object.values(A().so).filter(o => o.buyer === 'SHREE RAM SOLVEX' && o.gstMode === 'excl' && o.freightMode === 'buyer').pop().id;
+  s.run('api_saveTruck', own, { truck: 'PB11SR0006', po: BCL, so: SRX, placedOn: '2026-11-30', date: '2026-11-30', loadWt: '300', frate: '85', _force: true });
+  const t6 = lastId(s, 'PB11SR0006');
+  ok(T(t6).rateUsed === 2400 && T(t6).saleTot === 756000 && T(t6).saleTot === T(t6).purTot, SRX + ' (GST extra, customer pays freight): sale rate ₹2,400 + GST, no freight added; sale ₹7,56,000 = purchase');
+
   console.log('Screen (Accounts)');
   const W = openApp(s, acc);
   ok(await idle(W), 'screen loads');
@@ -97,6 +116,12 @@ const row = (s, id) => { const d = s.store.sheet('APP_TRUCKS').dump(); const r =
   ok(!!W.$('#f_buyRate') && !!W.$('#f_saleRate'), 'New truck form has the two rate fields');
   fill(W, { truck: 'PB11BC0009', po: BCL, buyRate: '2000' });
   ok(/only for SHREE RAM SOLVEX POs/.test(W.win.FORM.check(W.win.formVals()) || ''), 'New truck on a BCL PO with a purchase rate: "only for SHREE RAM SOLVEX POs"');
+  W.win.closeForm();
+  W.win.go('truck', t5);
+  const tv = W.$('#view').textContent.replace(/\s+/g, ' ');
+  ok(/₹2,610(\.00)?\/qtl/.test(tv) && /= cost: purchase ₹2,400(\.00)? \+ GST 5% = ₹2,520(\.00)? \+ freight ₹90(\.00)? = ₹2,610/.test(tv), t5 + ' page: invoice rate ₹2,610/qtl "= cost: purchase ₹2,400 + GST 5% = ₹2,520 + freight ₹90 = ₹2,610"');
+  W.win.runAct('editTruck', t5);
+  ok(/Blank = purchase rate \+ GST \+ freight \(₹2,610/.test(W.$('#mform').textContent), 'Edit truck: "Blank = purchase rate + GST + freight (₹2,610 now)"');
   W.win.closeForm();
   W.win.go('sos'); W.win.runAct('newSO');
   fill(W, { buyer: 'Godrej Agrovet Khana', qty: '', rate: '' });
