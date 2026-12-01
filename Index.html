@@ -197,6 +197,8 @@ table.t tfoot td{font-weight:700;background:var(--soft)}
 .menu button,.menu a{display:block;text-align:left;border:0;background:none;padding:13px 10px;border-radius:9px;font-weight:500;font-size:15px;color:var(--fg)}
 .menu button:hover,.menu a:hover{background:var(--soft);text-decoration:none}
 .menu .danger{color:var(--bad)}
+.slipimg{display:block;width:calc(100% - 36px);margin:6px 18px 0;border:1px solid var(--bd);border-radius:8px}
+.slipbox{margin:6px 18px 0;padding:14px;border:1px solid var(--bd);border-radius:8px;font-weight:700;font-size:17px;word-break:break-word}
 #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:#fff;padding:11px 16px;border-radius:10px;z-index:70;font-weight:500;max-width:92%}
 .undo{background:none;border:0;color:#8ff0c8;font-weight:700;margin-left:12px;padding:0}
 #load{padding:60px 0;text-align:center;color:var(--mu)}
@@ -1143,8 +1145,8 @@ function vDispatch() {
   if (isPhone()) return h + truckList(list);
   if (!list.length) return h + '<div class="panel empty">No trucks here.</div>';
   var M = P.money;
-  var cols = M ? '44px 112px 1fr 1.15fr 1.35fr .8fr .9fr 98px 128px 150px 40px' : '44px 112px 1fr 1.2fr 1.5fr .9fr 1.1fr 150px 40px';
-  h += '<div class="tbl" style="--cols:' + cols + '"><div class="tr th"><div>S.No.</div><div>Dispatch</div><div>PO / plant</div><div>Truck</div><div>Going to</div><div class="r">Loaded</div>' + (M ? '<div class="r">Supplier amount</div><div>Supplier</div><div>Freight adv.</div>' : '<div>Transporter</div>') + '<div>Next step</div><div></div></div>';
+  var cols = M ? '44px 112px 1fr 1.15fr 1.35fr .8fr .9fr 98px 128px 150px 74px 40px' : '44px 112px 1fr 1.2fr 1.5fr .9fr 1.1fr 150px 40px';
+  h += '<div class="tbl" style="--cols:' + cols + '"><div class="tr th"><div>S.No.</div><div>Dispatch</div><div>PO / plant</div><div>Truck</div><div>Going to</div><div class="r">Loaded</div>' + (M ? '<div class="r">Supplier amount</div><div>Supplier</div><div>Freight adv.</div>' : '<div>Transporter</div>') + '<div>Next step</div>' + (M ? '<div>Slip</div>' : '') + '<div></div></div>';
   h += list.slice(0, LIMIT).map(function (t, i) {
     var lv = !t.cx, ns = nextStep(t);
     var go2 = t.plantPO ? '<span class="tag own">Own plant</span> ' + esc(shortFirm(plantFirm())) : t.so ? lnk('buyer', t.buyer) + '<small>' + ordLinks(t, 'so') + (t.ownBuyer ? ' · group company' : '') + '</small>' : (lv && P.trucks ? '<button class="pill add" type="button" data-act="assign" data-id="' + esc(t.id) + '">+ Choose customer</button>' : '—');
@@ -1159,6 +1161,7 @@ function vDispatch() {
       '<div class="td" data-l="Freight adv.">' + (!lv || t.fBuyer ? (t.fBuyer ? '<span class="mu">Customer pays</span>' : '') : P.truckMoney ? '<button class="pill ' + (t.A ? 'info' : 'wait') + '" type="button" data-act="advance" data-id="' + esc(t.id) + '">' + (t.A ? inr(t.A) : '+ Advance') + '</button>' : (t.A ? inr(t.A) : '—')) + '</div>';
     else row += '<div class="td" data-l="Transporter">' + lnk('transporter', t.transporter) + '</div>';
     row += '<div class="td" data-l="Next step">' + (ns ? '<button type="button" class="nx ' + (ns.m ? 'money' : '') + '" data-act="' + ns.a + '" data-id="' + esc(t.id) + '">' + ns.l + '</button>' : (t.cx ? '' : '<span class="done">' + (t.st === 6 ? '✓ Closed' : '✓ Done') + '</span>')) + '</div>' +
+      (M ? '<div class="td" data-l="Slip">' + (lv && t.U ? '<button class="pill info" type="button" data-act="slip" data-id="' + esc(t.id) + '" title="' + esc(slipText(t)) + '">⤓ Slip</button>' : '') + '</div>' : '') +
       '<div class="td acts"><button type="button" class="ib" data-act="menu" data-id="' + esc(t.id) + '" aria-label="More actions">⋯</button></div>';
     return '<div class="tr ' + (t.cx ? 'cx' : '') + '">' + row + '</div>';
   }).join('') + '</div>' + more(list);
@@ -1231,6 +1234,7 @@ function vTruck(id) {
 function menuItems(t) {
   var m = [];
   if (t.cx) { if (t.returned ? P.trucks : P.cancelTruck) m.push({ a: 'restore', l: t.returned ? 'Undo returned' : 'Restore truck' }); return m; }
+  if (P.money && t.U) m.push({ a: 'slip', l: 'Download slip' });
   if (t.st === 6 && !P.editClosed) { // closed: staff can still pay the supplier and enter its invoice
     if (P.truckMoney && t.L && !t.plantPaid) m.push({ a: 'paid', l: 'Mark supplier paid' });
     if (P.truckMoney && t.plantPaid) m.push({ a: 'unpaid', l: 'Undo supplier payment' });
@@ -2436,6 +2440,53 @@ function logout() {
   if (Q.length) { closeForm(); toast('Wait a moment: ' + (Q.length === 1 ? '1 entry is' : Q.length + ' entries are') + ' still saving.'); return; }
   var t = TOKEN || getTok(); closeForm(); cacheClear(); setTok(null); ROUTE = { v: 'home' }; HIST = []; QS = ''; FILTER = 'todo'; FIRM = 'all'; call('api_logout', t).catch(function () {}); showAuth('You are logged out.'); }
 /* "File is ready" popup: download to this device, or open the copy saved in Google Drive › DDGS Exports. */
+/* Slip (Nitish, 01-12-2026): one line per unloaded truck, e.g. "JUPITER BY KHANA FEED FROM BCL 440.05 @85" = customer
+   FROM supplier, unloaded weight @ freight rate per qtl. A picture made on the phone (no server call) to download and
+   send, and the text to copy. Money roles only (the freight rate is hidden from Dispatch). */
+function slipText(t) {
+  var fr = r2(t.FR), to = t.plantPO ? plantFirm() : t.buyer || '';
+  return (normName(to) + ' FROM ' + normName(t.plant) + ' ' + t.U.toFixed(2) + (fr > 0 ? ' @' + (fr % 1 ? fr.toFixed(2) : fr) : '')).replace(/\s+/g, ' ').trim();
+}
+function slipImage(t, line) {
+  try {
+    var cv = document.createElement('canvas'), ctx = cv.getContext && cv.getContext('2d'), W = 1000;
+    if (!ctx) return '';
+    var big = 'bold 42px Arial, Helvetica, sans-serif', small = '26px Arial, Helvetica, sans-serif', lines = [], cur = '';
+    ctx.font = big;
+    var words = line.split(' ');
+    if (words.length > 2 && words[words.length - 1].charAt(0) === '@') words.splice(-2, 2, words[words.length - 2] + ' ' + words[words.length - 1]); // weight and @rate stay together
+    words.forEach(function (w) { var nx = cur ? cur + ' ' + w : w; if (cur && ctx.measureText(nx).width > W - 80) { lines.push(cur); cur = w; } else cur = nx; });
+    if (cur) lines.push(cur);
+    var yb = 132 + (lines.length - 1) * 54 + 58;
+    cv.width = W; cv.height = yb + 38; // resizing clears the canvas and its font
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, cv.height);
+    ctx.fillStyle = '#0f6b5c'; ctx.fillRect(0, 0, W, 10);
+    ctx.fillStyle = '#5d6b68'; ctx.font = small;
+    ctx.fillText((t.firm ? shortFirm(t.firm) + ' · ' : '') + t.id + ' · unloaded ' + dmy(t.unloadDate), 40, 64);
+    ctx.fillStyle = '#14201e'; ctx.font = big;
+    lines.forEach(function (l, i) { ctx.fillText(l, 40, 132 + i * 54); });
+    ctx.fillStyle = '#5d6b68'; ctx.font = small;
+    ctx.fillText('Vehicle ' + t.truck + ' · loaded ' + qt(t.L) + ' qtl on ' + dmy(t.date), 40, yb);
+    return cv.toDataURL('image/png');
+  } catch (e) { return ''; }
+}
+function actSlip(id) {
+  var t = getT(id);
+  if (!t || !t.U) { toast('The slip is made after unloading.'); return; }
+  var line = slipText(t), img = slipImage(t, line), name = 'Slip ' + t.truck + ' ' + t.id + '.png';
+  FORM = { noSave: true };
+  $('#mform').innerHTML = '<h3>Slip · ' + esc(t.truck) + '</h3><div class="sub">' + esc(t.id) + ' · unloaded ' + dmy(t.unloadDate) + '</div>' +
+    (img ? '<img class="slipimg" alt="' + esc(line) + '" src="' + img + '">' : '') + '<div class="slipbox" id="sliptext"' + (img ? ' hidden' : '') + '>' + esc(line) + '</div>' +
+    '<div class="menu">' + (img ? '<a href="' + img + '" download="' + esc(name) + '">⬇ Download slip (picture)</a>' : '') + '<button type="button" data-act="copySlip" data-id="' + esc(id) + '">Copy the text</button></div>' +
+    '<div class="foot"><button type="button" class="btn ghost" data-act="close">Done</button></div>';
+  $('#modal').hidden = false;
+}
+function copySlip(id) {
+  var t = getT(id), line = t ? slipText(t) : '';
+  var done = function () { toast('Copied: ' + line); }, box = $('#sliptext');
+  var old = function () { if (box) { box.hidden = false; var r = document.createRange(); r.selectNodeContents(box); var s = window.getSelection(); s.removeAllRanges(); s.addRange(r); } try { if (document.execCommand('copy')) return done(); } catch (e) {} toast('Select the text and copy it.'); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(line).then(done, old); else old();
+}
 function showFile(r, title, mime) {
   var href = '';
   try { var bin = atob(r.b64), arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i); href = URL.createObjectURL(new Blob([arr], { type: mime })); } catch (e) {}
@@ -2750,6 +2801,7 @@ function runAct(a, id, kind) {
     exportFull: function () { doExport('full'); }, exportPage: function () { doExport(kind, id); },
     report: actReport,
     repKind: function () { SUBF.reports = id === 'so' ? 'so' : 'po'; QS = ''; LIMIT = 60; render(); },
+    slip: function () { actSlip(id); }, copySlip: function () { copySlip(id); },
     repPdf: function () { repFile(id, 'pdf'); }, repXlsx: function () { repFile(id, 'xlsx'); },
     exportDisputes: function () { if (!LASTIDS.length) { toast('No trucks in this list.'); return; } doExport('shortage', DISP_TR, LASTIDS.slice()); },
     exportList: function () { if (!LASTIDS.length) { toast('No trucks in this list.'); return; } doExport('trucks', '', LASTIDS.slice()); }
